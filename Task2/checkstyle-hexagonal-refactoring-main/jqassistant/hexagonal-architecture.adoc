@@ -1,0 +1,130 @@
+= Hexagonal Architecture Rules (Metrics and Size Violations)
+
+This rule set validates the Hexagonal Architecture boundaries for:
+
+- `com.puppycrawl.tools.checkstyle.checks.hexagonal..`
+- the integrated checks in `checks.metrics..` and `checks.sizes..`
+
+[[hexagonal-architecture]]
+[role=group,includesConstraints="hexagonal:*"]
+== Hexagonal Architecture Validation Group
+
+Run this group to produce reproducible architecture evidence for the refactoring slice.
+
+[[hexagonal:DomainDoesNotDependOnCheckstyleFramework]]
+.Domain package must not depend on Checkstyle framework classes.
+[source,cypher,role=constraint,severity=blocker]
+----
+// Domain is the inner business core and must not import Checkstyle framework APIs.
+MATCH
+  (source:Type)-[:DEPENDS_ON]->(target:Type)
+WHERE
+  source.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.domain."
+  AND (
+    target.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.api."
+    OR target.fqn = "com.puppycrawl.tools.checkstyle.Main"
+    OR target.fqn = "com.puppycrawl.tools.checkstyle.Checker"
+    OR target.fqn = "com.puppycrawl.tools.checkstyle.TreeWalker"
+  )
+RETURN
+  source AS DomainType,
+  target AS ForbiddenFrameworkDependency
+----
+
+[[hexagonal:DomainDoesNotDependOnAdapters]]
+.Domain package must not depend on adapters.
+[source,cypher,role=constraint,severity=blocker]
+----
+// Domain must stay independent from technical adapter implementations.
+MATCH
+  (source:Type)-[:DEPENDS_ON]->(target:Type)
+WHERE
+  source.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.domain."
+  AND target.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.adapter."
+RETURN
+  source AS DomainType,
+  target AS ForbiddenAdapterDependency
+----
+
+[[hexagonal:PortsDoNotDependOnAdapters]]
+.Port packages must not depend on adapters.
+[source,cypher,role=constraint,severity=blocker]
+----
+// Ports define boundaries and must not point back to adapters.
+MATCH
+  (source:Type)-[:DEPENDS_ON]->(target:Type)
+WHERE
+  source.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.port."
+  AND target.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.adapter."
+RETURN
+  source AS PortType,
+  target AS ForbiddenAdapterDependency
+----
+
+[[hexagonal:AdaptersDependOnPorts]]
+.Adapter classes must depend on port classes.
+[source,cypher,role=constraint,severity=major]
+----
+// Adapters are expected to connect through ports.
+MATCH
+  (adapter:Type)
+WHERE
+  adapter.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.adapter."
+WITH
+  adapter
+WHERE NOT EXISTS {
+  MATCH
+    (adapter)-[:DEPENDS_ON]->(port:Type)
+  WHERE
+    port.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.port."
+}
+RETURN
+  adapter AS AdapterWithoutPortDependency
+----
+
+[[hexagonal:IntegratedChecksCanDependOnAdapters]]
+.Integrated checks may depend on adapters (directly or via integrated base class).
+[source,cypher,role=constraint,severity=major]
+----
+// Each integrated metrics/size check must have an adapter dependency path.
+WITH [
+  "com.puppycrawl.tools.checkstyle.checks.metrics.CyclomaticComplexityCheck",
+  "com.puppycrawl.tools.checkstyle.checks.metrics.AbstractClassCouplingCheck",
+  "com.puppycrawl.tools.checkstyle.checks.metrics.BooleanExpressionComplexityCheck",
+  "com.puppycrawl.tools.checkstyle.checks.metrics.ClassDataAbstractionCouplingCheck",
+  "com.puppycrawl.tools.checkstyle.checks.metrics.ClassFanOutComplexityCheck",
+  "com.puppycrawl.tools.checkstyle.checks.metrics.JavaNCSSCheck",
+  "com.puppycrawl.tools.checkstyle.checks.metrics.NPathComplexityCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.MethodLengthCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.ParameterNumberCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.AnonInnerLengthCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.ExecutableStatementCountCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.FileLengthCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.LambdaBodyLengthCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.LineLengthCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.MethodCountCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.OuterTypeNumberCheck",
+  "com.puppycrawl.tools.checkstyle.checks.sizes.RecordComponentNumberCheck"
+] AS integratedChecks
+MATCH
+  (check:Type)
+WHERE
+  check.fqn IN integratedChecks
+WITH
+  check
+WHERE
+  NOT EXISTS {
+    MATCH
+      (check)-[:DEPENDS_ON]->(adapter:Type)
+    WHERE
+      adapter.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.adapter."
+  }
+  AND NOT EXISTS {
+    MATCH
+      (check)-[:EXTENDS*1..]->(base:Type)-[:DEPENDS_ON]->(adapter:Type)
+    WHERE
+      adapter.fqn STARTS WITH "com.puppycrawl.tools.checkstyle.checks.hexagonal.adapter."
+  }
+RETURN
+  check AS CheckWithoutAdapterDependencyPath
+----
